@@ -96,7 +96,7 @@ function buildPhase(day: number, cycleLength: number) {
   if (day <= 5) {
     return {
       label: "Menstrual phase",
-      detail: "Flow is active in this demo cycle.",
+      detail: "You are in the first days of your tracked cycle.",
     };
   }
 

@@ -1,67 +1,58 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { AppState, AppStateStatus } from "react-native";
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { AppState } from "react-native";
+import type { SQLiteDatabase } from "expo-sqlite";
+import { DatabaseContext } from "@/contexts/DatabaseProvider";
 
+type Session = { mode: "locked" | "real" | "error" } | { mode: "synthetic"; database: SQLiteDatabase };
 type AuthContextValue = {
   isUnlocked: boolean;
-  // True while the decoy screen is showing after a duress PIN. The real app is NOT unlocked in this state, so none of its screens are reachable.
   isDuress: boolean;
+  hasDecoyData: boolean;
   unlock: () => void;
   lock: () => void;
-  enterDuress: () => void;
+  enterDuress: (database?: SQLiteDatabase | null) => void;
 };
 
 export const AuthContext = createContext<AuthContextValue | null>(null);
 
-interface AuthProviderProps {
-  children: React.ReactNode;
-}
-
-
-export function AuthProvider({ children }: AuthProviderProps) {
-  const [isUnlocked, setIsUnlocked] = useState(false);
-  const [isDuress, setIsDuress] = useState(false);
-  const appState = useRef(AppState.currentState);
-
+export function AuthProvider({ children }: { children: React.ReactNode }) {
+  const realDatabase = useContext(DatabaseContext);
+  const [session, setSession] = useState<Session>({ mode: "locked" });
   useEffect(() => {
-    const subscription = AppState.addEventListener("change", (nextState: AppStateStatus) => {
-       if (nextState === "background") {
-        setIsUnlocked(false);
-        setIsDuress(false);
-      }
-
-      appState.current = nextState;
+    const subscription = AppState.addEventListener("change", (nextState) => {
+      if (nextState === "background") setSession({ mode: "locked" });
     });
-
     return () => subscription.remove();
   }, []);
 
-  const unlock = useCallback(() => setIsUnlocked(true), []);
-  const lock = useCallback(() => {
-    setIsUnlocked(false);
-    setIsDuress(false);
+  const unlock = useCallback(() => {
+    if (AppState.currentState !== "background") setSession({ mode: "real" });
   }, []);
-  const enterDuress = useCallback(() => {
-    setIsUnlocked(false);
-    setIsDuress(true);
+  const lock = useCallback(() => setSession({ mode: "locked" }), []);
+  const enterDuress = useCallback((database?: SQLiteDatabase | null) => {
+    if (AppState.currentState !== "background") {
+      setSession(database ? { mode: "synthetic", database } : { mode: "error" });
+    }
   }, []);
-
   const value = useMemo<AuthContextValue>(() => ({
-    isUnlocked,
-    isDuress,
-    unlock,
-    lock,
-    enterDuress,
-  }), [isUnlocked, isDuress, unlock, lock, enterDuress]);
+    isUnlocked: session.mode === "real",
+    isDuress: session.mode === "error" || session.mode === "synthetic",
+    hasDecoyData: session.mode === "synthetic",
+    unlock, lock, enterDuress,
+  }), [session.mode, unlock, lock, enterDuress]);
 
-  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+  return (
+    <AuthContext.Provider value={value}>
+      {/* Remount every screen when switching sessions, discarding cached real rows and modals. */}
+      <DatabaseContext.Provider key={session.mode} value={session.mode === "synthetic" ? session.database : realDatabase}>
+        {children}
+      </DatabaseContext.Provider>
+    </AuthContext.Provider>
+  );
 }
 
 export function useAuth() {
   const ctx = useContext(AuthContext);
-
-  if (!ctx) {
-    throw new Error("useAuth should be used within an AuthProvider");
-  }
-
+  if (!ctx) throw new Error("useAuth should be used within an AuthProvider");
   return ctx;
 }

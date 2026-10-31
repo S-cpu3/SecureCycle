@@ -7,6 +7,7 @@ import { makeSecurityCardStyles } from "@/components/securityCardStyles";
 import { useDatabase } from "@/hooks/use-database";
 import { ensurePrimaryUser, hasUsablePin, verifyUserPin } from "@/dao/userDao";
 import { setBiometricEnabled } from "@/dao/securityDao";
+import { prepareDecoyDatabase } from "@/dao/decoyDao";
 import {
   clearDuressPin,
   DuressAction,
@@ -25,18 +26,17 @@ function confirmDestructive(message: string) {
 }
 
 /**
- * Settings card for the duress PIN. A duress session never reaches the Profile
- * screen (it shows the decoy error screen instead), so this card is only ever
- * visible after a normal unlock.
+ * Settings card for the duress PIN. The real configuration is only visible after a normal unlock.
  */
 export default function DuressPinCard({ style }: { style?: StyleProp<ViewStyle> }) {
   const db = useDatabase();
   const { colors } = useTheme();
   const styles = useThemedStyles(makeSecurityCardStyles);
+  const [isSaving, setIsSaving] = useState(false);
   const [userId, setUserId] = useState<number | null>(null);
   const [hasPin, setHasPin] = useState(false);
   const [config, setConfig] = useState<DuressConfig>({ isSet: false, action: null });
-  const [action, setAction] = useState<DuressAction>("decoy");
+  const [action, setAction] = useState<DuressAction>("synthetic");
   const [currentPin, setCurrentPin] = useState("");
   const [duressPin, setDuressPinValue] = useState("");
   const [confirmPin, setConfirmPin] = useState("");
@@ -46,7 +46,9 @@ export default function DuressPinCard({ style }: { style?: StyleProp<ViewStyle> 
       const user = await ensurePrimaryUser(db);
       setUserId(user.user_id);
       setHasPin(hasUsablePin(user));
-      setConfig(await getDuressConfig(db, user.user_id));
+      const config = await getDuressConfig(db, user.user_id);
+      setConfig(config);
+      setAction(config.action ?? "synthetic");
     }
     run().catch((error) => console.error("Failed to load duress settings", error));
   }, [db]);
@@ -59,7 +61,7 @@ export default function DuressPinCard({ style }: { style?: StyleProp<ViewStyle> 
     setConfirmPin("");
   };
 
-  const handleSave = async () => {
+  const save = async () => {
     if (!userId) return;
 
     if (currentPin.length !== 6 || duressPin.length !== 6 || confirmPin.length !== 6) {
@@ -87,12 +89,26 @@ export default function DuressPinCard({ style }: { style?: StyleProp<ViewStyle> 
       return;
     }
 
+    if (action === "synthetic") await prepareDecoyDatabase(db);
     await setDuressPin(db, userId, duressPin, action);
     // Biometrics would open the real data under coercion, so they are turned off.
     await setBiometricEnabled(db, userId, false);
     resetFields();
     setConfig(await getDuressConfig(db, userId));
     Alert.alert("Duress PIN saved", "Only use your Duress PIN when needed");
+  };
+
+  const handleSave = async () => {
+    if (isSaving) return;
+    setIsSaving(true);
+    try {
+      await save();
+    } catch (error) {
+      console.error("Unable to save duress settings", error);
+      Alert.alert("Unable to save", "Your settings could not be saved. Please try again.");
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   const handleRemove = async () => {
@@ -113,8 +129,10 @@ export default function DuressPinCard({ style }: { style?: StyleProp<ViewStyle> 
     <View style={[styles.card, style]}>
       <Text style={styles.title}>Duress PIN</Text>
       <Text style={styles.body}>
-        A second PIN for when you are forced to unlock the app. It plays the normal unlock animation,
-        then shows a fake "Something went wrong" error screen instead of SecureCycle. Your real app stays locked.
+        A second PIN for when you are forced to unlock the app. Choose a fake history, an error screen,
+        or an error screen that also erases your real data. Fake history includes your name, birthday,
+        first period and a few values from your first wellness check-in. Later history is generated;
+        notes and clinical records are not copied. This cannot guarantee someone will believe it.
       </Text>
 
       {!hasPin ? (
@@ -122,9 +140,14 @@ export default function DuressPinCard({ style }: { style?: StyleProp<ViewStyle> 
       ) : (
         <>
           <Text style={styles.status}>
-            Status: {config.isSet ? `on (${config.action === "wipe" ? "error screen + erases data" : "error screen"})` : "off"}
+            Status: {config.isSet ? `on (${config.action === "wipe" ? "error screen + erases data" : config.action === "synthetic" ? "fake history" : "error screen"})` : "off"}
           </Text>
 
+          <Button
+            mode={action === "synthetic" ? "contained" : "outlined"}
+            onPress={() => setAction("synthetic")}
+            style={styles.button}
+          >Fake history</Button>
           <View style={styles.row}>
             <Button
               mode={action === "decoy" ? "contained" : "outlined"}
@@ -148,7 +171,7 @@ export default function DuressPinCard({ style }: { style?: StyleProp<ViewStyle> 
           <TextInput value={duressPin} onChangeText={setDuressPinValue} placeholder="New duress PIN" placeholderTextColor={placeholderColor} keyboardType="number-pad" maxLength={6} secureTextEntry style={styles.input} />
           <TextInput value={confirmPin} onChangeText={setConfirmPin} placeholder="Confirm duress PIN" placeholderTextColor={placeholderColor} keyboardType="number-pad" maxLength={6} secureTextEntry style={styles.input} />
 
-          <Button mode="contained" onPress={handleSave} style={styles.button}>
+          <Button mode="contained" onPress={handleSave} loading={isSaving} disabled={isSaving} style={styles.button}>
             {config.isSet ? "Replace duress PIN" : "Save duress PIN"}
           </Button>
           {config.isSet ? (

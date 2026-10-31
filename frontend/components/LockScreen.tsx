@@ -7,6 +7,7 @@ import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
 import { useTheme, useThemedStyles } from "@/contexts/ThemeContext";
 import { Palette, radius, size, space, type } from "@/theme/tokens";
 import Animated, {
+  cancelAnimation,
   useSharedValue,
   useAnimatedStyle,
   withTiming,
@@ -31,6 +32,8 @@ import {
   hasUserData,
   wipeUserData,
 } from "@/dao/duressDao";
+import type { SQLiteDatabase } from "expo-sqlite";
+import { prepareDecoyDatabase } from "@/dao/decoyDao";
 import { sha256 } from "@/utils/hash";
 import { verifyRecoveryPhrase } from "@/dao/userDao";
 
@@ -44,7 +47,10 @@ export default function LockScreen() {
   const styles = useThemedStyles(makeStyles);
   const { unlock, enterDuress } = useAuth();
   const duressRef = useRef(false);
+  const decoyDatabaseRef = useRef<SQLiteDatabase | null>(null);
   const submittingRef = useRef(false);
+  const activeRef = useRef(true);
+
   const [pin, setPin] = useState("");
   const [userId, setUserId] = useState<number | null>(null);
   const [isPinSet, setIsPinSet] = useState(false);
@@ -61,6 +67,22 @@ export default function LockScreen() {
   const gradientOpacity = useSharedValue(0);
   const gradientScale = useSharedValue(0.92);
   const logoOpacity = useSharedValue(0);
+
+  useEffect(() => {
+    activeRef.current = true;
+    const subscription = AppState.addEventListener("change", (state) => {
+      if (state !== "background") return;
+      activeRef.current = false;
+      cancelAnimation(gradientScale);
+      gradientScale.value = 0.92;
+      gradientOpacity.value = 0;
+      logoOpacity.value = 0;
+      lockScreenOpacity.value = 1;
+      setIsUnlocking(false);
+      setPin("");
+    });
+    return () => { activeRef.current = false; subscription.remove(); };
+  }, [gradientScale, gradientOpacity, logoOpacity, lockScreenOpacity]);
 
   useEffect(() => {
     if (lockedUntil <= Date.now()) {
@@ -80,15 +102,16 @@ export default function LockScreen() {
   const isLocked = lockSecondsRemaining > 0;
 
   const navigateToTabs = useCallback(() => {
+    if (!activeRef.current) return;
     if (duressRef.current) {
-      enterDuress();
+      enterDuress(decoyDatabaseRef.current);
       return;
     }
     unlock();
   }, [unlock, enterDuress]);
 
   const handleUnlock = useCallback(() => {
-    if (isUnlocking) return;
+    if (isUnlocking || !activeRef.current) return;
     setIsUnlocking(true);
     lockScreenOpacity.value = withTiming(0, { duration: 220, easing: Easing.inOut(Easing.ease) });
     gradientOpacity.value = withTiming(1, { duration: 120, easing: Easing.inOut(Easing.ease) });
@@ -164,7 +187,16 @@ export default function LockScreen() {
       return;
     }
     const isValid = await verifyUserPin(db, pin);
-    const duressAction = await checkDuressPin(db, userId, pin);
+    let duressAction = await checkDuressPin(db, userId, pin);
+    // A PIN changed inside the separate history can only reopen that history.
+    // It is ignored if the real owner removes or changes the duress action.
+    if (!isValid && !duressAction && (await getDuressConfig(db, userId)).action === "synthetic") {
+      const decoy = await prepareDecoyDatabase(db);
+      if (await verifyUserPin(decoy, pin)) {
+        duressAction = "synthetic";
+        decoyDatabaseRef.current = decoy;
+      }
+    }
     if (isValid) {
       await clearFailedPinAttempts(db, userId);
       await markUnlocked(userId);
@@ -174,18 +206,18 @@ export default function LockScreen() {
       return;
     }
     if (duressAction) {
-      try {
-        if (duressAction === "wipe") {
-          try { await wipeUserData(db); } catch (error) { console.error("Duress wipe failed", error); }
-        }
-        duressRef.current = true;
-        setPin("");
-        setLockedUntil(0);
-        handleUnlock();
-        return;
-      } catch (error) {
-        console.error("Duress session failed", error);
+      if (duressAction === "synthetic") {
+        decoyDatabaseRef.current ??= await prepareDecoyDatabase(db);
       }
+      if (duressAction === "wipe") {
+        try { await wipeUserData(db); } catch (error) { console.error("Duress wipe failed", error); }
+      }
+      await clearFailedPinAttempts(db, userId);
+      duressRef.current = true;
+      setPin("");
+      setLockedUntil(0);
+      handleUnlock();
+      return;
     }
     const result = await registerFailedPinAttempt(db, userId);
     setPin("");
@@ -205,8 +237,11 @@ export default function LockScreen() {
   };
 
   const handlePinSubmit = async () => {
-    if (submittingRef.current) return;
+    if (submittingRef.current || isUnlocking) return;
     submittingRef.current = true;
+    activeRef.current = true;
+    duressRef.current = false;
+    decoyDatabaseRef.current = null;
     try {
       await checkPin();
     } catch (error) {
@@ -219,10 +254,11 @@ export default function LockScreen() {
   };
 
   const handleBiometricAuth = async () => {
-    if (!userId || isLocked || !isBiometricEnabled || !canUseBiometrics) {
+    if (!userId || isLocked || isUnlocking || !isBiometricEnabled || !canUseBiometrics) {
       Alert.alert("Unavailable", "Face ID or biometrics are not enabled on this device.");
       return;
     }
+    activeRef.current = true;
     const result = await LocalAuthentication.authenticateAsync({
       promptMessage: "Authenticate to unlock SafeCycle",
       disableDeviceFallback: true,
@@ -240,7 +276,7 @@ export default function LockScreen() {
   const handleRecoverySubmit = async () => {
     if (!userId || !recoveryInput) return;
     try {
-      const isValid = await verifyRecoveryPhrase(db, userId, recoveryInput, sha256);
+      const isValid = await verifyRecoveryPhrase(db, userId, recoveryInput, async (value) => sha256(value));
       if (isValid) {
         Alert.alert("Verified", "Recovery phrase accepted. Please set a new PIN.");
         setIsPinSet(false);
@@ -273,7 +309,7 @@ export default function LockScreen() {
           <View key={rowIndex} style={styles.numberPadRow}>
             {row.map((num, colIndex) => {
               const isAction = num === "" || num === "back";
-              const disabled = (num === "" && (!canUseBiometrics || !isBiometricEnabled)) || isLocked || !isLoaded;
+              const disabled = (num === "" && (!canUseBiometrics || !isBiometricEnabled)) || isLocked || isUnlocking || !isLoaded;
               return (
                 <Pressable
                   key={colIndex}
@@ -341,7 +377,7 @@ export default function LockScreen() {
           <Text style={styles.helperText}>{isPinSet ? "Enter your 6-digit PIN" : "Set a PIN later from Profile"}</Text>
           {isLocked ? <Text style={styles.lockMessage}>Incorrect PIN. Try again in {lockSecondsRemaining}s.</Text> : <Text style={styles.lockMessageMuted}>{isBiometricEnabled && canUseBiometrics ? "Biometric unlock is enabled without device passcode fallback." : "Biometric unlock can be enabled later from Profile."}</Text>}
           {renderNumberPad()}
-          <Button mode="contained" onPress={handlePinSubmit} disabled={pin.length !== PIN_LENGTH || isLocked || !isLoaded} style={styles.submitButton} contentStyle={styles.submitButtonContent}>
+          <Button mode="contained" onPress={handlePinSubmit} disabled={pin.length !== PIN_LENGTH || isLocked || isUnlocking || !isLoaded} style={styles.submitButton} contentStyle={styles.submitButtonContent}>
             {isPinSet ? "Unlock" : "Set PIN"}
           </Button>
           <Pressable onPress={() => setIsRecovering(true)} style={{ marginTop: 20 }}>

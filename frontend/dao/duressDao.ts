@@ -8,7 +8,7 @@ import {
   isPbkdf2Salt,
 } from "@/utils/hash";
 
-export type DuressAction = "decoy" | "wipe";
+export type DuressAction = "decoy" | "wipe" | "synthetic";
 
 export type DuressConfig = {
   isSet: boolean;
@@ -65,7 +65,7 @@ async function getRow(
 function asAction(
   value: string | null | undefined
 ): DuressAction | null {
-  return value === "decoy" || value === "wipe" ? value : null;
+  return value === "decoy" || value === "wipe" || value === "synthetic" ? value : null;
 }
 
 export async function getDuressConfig(

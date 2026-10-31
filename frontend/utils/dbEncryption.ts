@@ -218,3 +218,19 @@ await SQLite.deleteDatabaseAsync(legacyName).catch((error) => {
 
 return encrypted;
 }
+
+export async function openDecoyDatabase(): Promise<SQLite.SQLiteDatabase> {
+  const preview = Platform.OS === "web" || Constants.executionEnvironment === ExecutionEnvironment.StoreClient;
+  const db = await SQLite.openDatabaseAsync(preview ? "safecycle-decoy-preview.db" : "safecycle-decoy-encrypted.db");
+  try {
+    if (!preview) {
+      await db.execAsync(keyPragma(await getOrCreateDbKey()));
+      if (!(await hasSqlCipher(db))) throw new Error("SQLCipher is unavailable");
+    }
+    if (!(await canRead(db))) throw new Error("Local storage is unavailable");
+    return db;
+  } catch (error) {
+    await db.closeAsync().catch(() => undefined);
+    throw error;
+  }
+}

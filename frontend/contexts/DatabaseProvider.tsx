@@ -41,6 +41,7 @@ function initializeDatabase() {
         database = await openEncryptedDatabase("safecycle.db");
         await database.execAsync(createAllTables);
         await ensureColumn(database, "Users", "pin_salt", "TEXT");
+        await ensureColumn(database, "Users", "recovery_hash", "TEXT");
         await ensureColumn(database, "Users", "birth_date", "TEXT");
         await ensureDuressColumns(database);
         const user = await ensurePrimaryUser(database);

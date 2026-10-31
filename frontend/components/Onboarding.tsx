@@ -66,7 +66,7 @@ const CARDS: Card[] = [
     icon: "incognito",
     eyebrow: "If you're forced",
     title: "A PIN that hides everything",
-    body: "A duress PIN opens a harmless screen. Data can also auto-erase.",
+    body: "A duress PIN can open a separate history or an error screen. Data can also auto-erase.",
     tone: (c) => ({ fill: [c.ink, c.ink], ink: c.background }),
   },
   {
@@ -527,13 +527,6 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
   },
   actions: {
     gap: space[1],
-  },
-  button: {
-    alignSelf: "stretch",
-    borderRadius: radius.lg,
-  },
-  buttonContent: {
-    minHeight: size.touchTarget,
   },
 });
 

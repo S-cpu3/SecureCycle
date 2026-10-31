@@ -12,7 +12,7 @@ import { markOnboardingSeen, shouldShowOnboarding } from "@/utils/onboarding";
 // Tab navigator layout: defines the three main app tabs (History, Home, Profile)
 // and applies shared header/tab-bar styling from the theme.
 export default function TabLayout() {
-  const { isUnlocked, isDuress } = useAuth();
+  const { isUnlocked, isDuress, hasDecoyData } = useAuth();
   const { colors, scheme } = useTheme();
   const db = useDatabase();
   const router = useRouter();
@@ -37,8 +37,8 @@ export default function TabLayout() {
     }
   };
 
-  if (isDuress) return <Redirect href="/decoy" />;
-  if (!isUnlocked) return <Redirect href="/lock" />;
+  if (isDuress && !hasDecoyData) return <Redirect href="/decoy" />;
+  if (!isUnlocked && !hasDecoyData) return <Redirect href="/lock" />;
   return(
     <View style={{ flex: 1 }}>
       <Tabs

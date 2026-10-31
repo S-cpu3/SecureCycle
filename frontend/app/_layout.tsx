@@ -10,26 +10,48 @@ import { buildPaperTheme } from "@/theme/theme";
 import { gateRedirect } from "@/utils/routeGate";
 
 // Decides which routes are reachable:
-//  - duress session: only the decoy screen
+//  - duress session: the error screen or tabs backed by the isolated decoy database
 //  - locked:         only the lock screen
 //  - unlocked:       everything except the decoy screen
 // This is what enforces the lock, so deep links (safecycle:///profile) and
 // restored navigation state can't skip the PIN.
 function AuthGate({ children }: { children: React.ReactNode }) {
-  const { isUnlocked, isDuress } = useAuth();
+  const { isUnlocked, isDuress, hasDecoyData } = useAuth();
   const segments = useSegments();
   const router = useRouter();
 
   useEffect(() => {
-    const target = gateRedirect(segments[0], isUnlocked, isDuress);
+    const target = gateRedirect(segments[0], isUnlocked, isDuress, hasDecoyData);
 
     if (target) {
       // typedRoutes is on, so the plain string from gateRedirect needs a cast.
       router.replace(target as Href);
     }
-  }, [isUnlocked, isDuress, segments, router]);
+  }, [isUnlocked, isDuress, hasDecoyData, segments, router]);
 
   return <>{children}</>;
+}
+
+function SessionStack() {
+  const { isUnlocked, isDuress, hasDecoyData } = useAuth();
+  const { colors } = useTheme();
+  return (
+    <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.background } }}>
+      <Stack.Protected guard={!isUnlocked && !isDuress}>
+        <Stack.Screen name="lock" />
+        <Stack.Screen name="index" />
+      </Stack.Protected>
+      <Stack.Protected guard={isUnlocked || hasDecoyData}>
+        <Stack.Screen name="(tabs)" />
+      </Stack.Protected>
+      <Stack.Protected guard={isDuress && !hasDecoyData}>
+        <Stack.Screen name="decoy" options={{ gestureEnabled: false }} />
+      </Stack.Protected>
+      <Stack.Protected guard={isUnlocked && !isDuress}>
+        <Stack.Screen name="db-debug" />
+      </Stack.Protected>
+    </Stack>
+  );
 }
 
 // Themed shell: the Paper theme, status bar and screen background all follow the
@@ -45,12 +67,7 @@ function ThemedApp() {
         <AuthProvider>
           <AuthGate>
             <PrivacyShield>
-              <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.background } }}>
-                <Stack.Screen name="index" />
-                <Stack.Screen name="lock" />
-                <Stack.Screen name="(tabs)" />
-                <Stack.Screen name="decoy" options={{ gestureEnabled: false }} />
-              </Stack>
+              <SessionStack />
             </PrivacyShield>
           </AuthGate>
         </AuthProvider>

@@ -88,7 +88,7 @@ function toIsoBirthDate(value: Date) {
 
 // PDF HTML template: used by the doctor-export feature to produce a printable cycle summary.
 function buildPdfHtml(payload: SharePayload) {
-  const patientName = `${payload.patient.firstName} ${payload.patient.lastName}`.trim() || "SecureCycle Demo User";
+  const patientName = `${payload.patient.firstName} ${payload.patient.lastName}`.trim() || "SecureCycle User";
   const rows = payload.recentEntries
     .map(
       (entry) =>
@@ -129,7 +129,10 @@ function buildPdfHtml(payload: SharePayload) {
   `;
 }
 
+import { useAuth } from "@/contexts/AuthContext";
+
 export default function Profile() {
+  const { isDuress } = useAuth();
   const db = useDatabase();
   const { colors, scheme, appearance, setAppearance } = useTheme();
   const styles = useThemedStyles(makeStyles);
@@ -181,7 +184,7 @@ export default function Profile() {
 
   const fullName = useMemo(() => {
     const name = `${firstName} ${lastName}`.trim();
-    return name || "SafeCycle Demo User";
+    return name || "Your profile";
   }, [firstName, lastName]);
 
   const reloadSecurity = async (userId: number) => {
@@ -516,7 +519,6 @@ export default function Profile() {
             </View>
             <Divider style={styles.divider} />
             <Text style={styles.snapshotValue}>{phaseLabel}</Text>
-            <Text style={styles.supportText}></Text>
             <TextInput value={newPin} onChangeText={setNewPin} placeholder="New 6-digit PIN" placeholderTextColor={colors.inkSubtle} keyboardType="number-pad" maxLength={6} style={styles.input} />
             <TextInput value={confirmPin} onChangeText={setConfirmPin} placeholder="Confirm new PIN" placeholderTextColor={colors.inkSubtle} keyboardType="number-pad" maxLength={6} style={styles.input} />
             <Button mode="contained" style={styles.primaryButton} onPress={handleChangePin}>
@@ -537,9 +539,9 @@ export default function Profile() {
         </Card>
 
         {/* FIX 11b: Show the new security configuration cards */}
-        <DuressPinCard style={styles.sectionCard} />
-        <AutoEraseCard style={styles.sectionCard} />
-        <AutoWipeCard style={styles.sectionCard} />
+        {!isDuress && <DuressPinCard style={styles.sectionCard} />}
+        {!isDuress && <AutoEraseCard style={styles.sectionCard} />}
+        {!isDuress && <AutoWipeCard style={styles.sectionCard} />}
 
         {/* Doctor export card: PDF and QR share actions */}
         <Card style={styles.sectionCard}>
@@ -584,7 +586,7 @@ export default function Profile() {
         <View style={styles.modalBackdrop}>
           <View style={styles.modalCard}>
             <Text style={styles.modalTitle}>Doctor share QR</Text>
-            <Text style={styles.modalText}>Scan this code to read the current local demo payload.</Text>
+            <Text style={styles.modalText}>Scan this code to read the shared summary.</Text>
             {sharePayload ? (
               <>
                 <View style={styles.qrWrap}>
