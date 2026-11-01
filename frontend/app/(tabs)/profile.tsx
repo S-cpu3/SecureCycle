@@ -244,7 +244,7 @@ export default function Profile() {
 
   // PIN change: validates length and match before hashing and persisting the new PIN.
   const handleChangePin = async () => {
-    if (!profile) {
+    if (isDuress || !profile) {
       return;
     }
 
@@ -272,7 +272,7 @@ export default function Profile() {
 
   // Biometric handlers: prompt Face ID/fingerprint to enable, or disable without re-authentication.
   const handleEnableBiometrics = async () => {
-    if (!profile) {
+    if (isDuress || !profile) {
       return;
     }
 
@@ -316,7 +316,7 @@ export default function Profile() {
   };
 
   const handleDisableBiometrics = async () => {
-    if (!profile) {
+    if (isDuress || !profile) {
       return;
     }
 
@@ -511,7 +511,7 @@ export default function Profile() {
         </Card>
 
         {/* Security card: PIN change fields and Face ID enable/disable controls */}
-        <Card style={styles.sectionCard}>
+        {!isDuress && <Card style={styles.sectionCard}>
           <Card.Content>
             <View style={styles.sectionHeader}>
               <Text style={styles.sectionTitle}>Security</Text>
@@ -536,7 +536,7 @@ export default function Profile() {
               Biometric status: {security?.biometric_enabled ? "enabled" : "disabled"}
             </Text>
           </Card.Content>
-        </Card>
+        </Card>}
 
         {/* FIX 11b: Show the new security configuration cards */}
         {!isDuress && <DuressPinCard style={styles.sectionCard} />}
