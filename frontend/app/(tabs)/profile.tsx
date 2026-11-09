@@ -19,6 +19,16 @@ import DuressPinCard from "@/components/DuressPinCard";
 import AutoWipeCard from "@/components/AutoWipeCard";
 import AutoEraseCard from "@/components/AutoEraseCard";
 import { checkDuressPin, getDuressConfig } from "@/dao/duressDao";
+import {
+  DoctorAppointment,
+  ensureWellnessFeatureTables,
+  getDoctorAppointments,
+  getRecentHeartRateReadings,
+  getRecentWellnessCheckIns,
+  HeartRateReading,
+  WELLNESS_MOOD_LABELS,
+  WellnessCheckIn,
+} from "@/dao/wellnessDao";
 
 // Local types for the security settings snapshot and the QR/PDF share payload.
 type SecurityState = {
@@ -50,6 +60,13 @@ type SharePayload = {
     symptom_type: string | null;
     notes: string | null;
   }[];
+};
+
+type PdfExtras = {
+  cycles: { start_date: string; end_date: string | null }[];
+  wellnessCheckIns: WellnessCheckIn[];
+  appointments: DoctorAppointment[];
+  heartRateReadings: HeartRateReading[];
 };
 
 // Utility helpers: date formatting, date-picker conversion, and share token generation.
@@ -87,7 +104,28 @@ function toIsoBirthDate(value: Date) {
 }
 
 // PDF HTML template: used by the doctor-export feature to produce a printable cycle summary.
-function buildPdfHtml(payload: SharePayload) {
+function buildPdfTable(headers: string[], rows: (string | number | null | undefined)[][], emptyText: string) {
+  if (rows.length === 0) {
+    return `<p>${emptyText}</p>`;
+  }
+
+  const head = headers
+    .map((header) => `<th style="text-align: left; border-bottom: 1px solid #ccc; padding: 8px 0;">${header}</th>`)
+    .join("");
+  const body = rows
+    .map((row) => `<tr>${row.map((cell) => `<td>${cell ?? "-"}</td>`).join("")}</tr>`)
+    .join("");
+
+  return `
+        <table style="width: 100%; border-collapse: collapse;">
+          <thead>
+            <tr>${head}</tr>
+          </thead>
+          <tbody>${body}</tbody>
+        </table>`;
+}
+
+function buildPdfHtml(payload: SharePayload, extras: PdfExtras) {
   const patientName = `${payload.patient.firstName} ${payload.patient.lastName}`.trim() || "SecureCycle User";
   const rows = payload.recentEntries
     .map(
@@ -95,6 +133,44 @@ function buildPdfHtml(payload: SharePayload) {
         `<tr><td>${entry.date}</td><td>${entry.entry_type}</td><td>${entry.intensity ?? "-"}</td><td>${entry.symptom_type ?? "-"}</td><td>${entry.notes ?? "-"}</td></tr>`
     )
     .join("");
+
+  const cycleTable = buildPdfTable(
+    ["Start date", "End date"],
+    extras.cycles.map((cycle) => [cycle.start_date, cycle.end_date ?? "Ongoing"]),
+    "No cycles logged."
+  );
+  const wellnessTable = buildPdfTable(
+    ["Date", "Mood", "Energy", "Sleep (hrs)", "Water (glasses)", "Symptoms"],
+    extras.wellnessCheckIns.map((checkIn) => [
+      checkIn.date,
+      WELLNESS_MOOD_LABELS[checkIn.mood] ?? checkIn.mood,
+      `${checkIn.energy}/5`,
+      checkIn.sleep_hours,
+      checkIn.water_glasses,
+      checkIn.symptoms,
+    ]),
+    "No wellness check-ins logged."
+  );
+  const appointmentTable = buildPdfTable(
+    ["Date", "Time", "Clinician", "Location", "Notes"],
+    extras.appointments.map((appointment) => [
+      appointment.appointment_date,
+      appointment.appointment_time,
+      appointment.clinician,
+      appointment.location,
+      appointment.notes,
+    ]),
+    "No upcoming appointments."
+  );
+  const heartRateTable = buildPdfTable(
+    ["Recorded", "BPM", "Note"],
+    extras.heartRateReadings.map((reading) => [
+      new Date(reading.recorded_at).toLocaleString(),
+      reading.bpm,
+      reading.note,
+    ]),
+    "No heart rate readings logged."
+  );
 
   return `
     <html>
@@ -123,6 +199,10 @@ function buildPdfHtml(payload: SharePayload) {
           </thead>
           <tbody>${rows}</tbody>
         </table>
+        <h2>Cycle History</h2>${cycleTable}
+        <h2>Wellness Check-ins</h2>${wellnessTable}
+        <h2>Upcoming Appointments</h2>${appointmentTable}
+        <h2>Heart Rate Readings</h2>${heartRateTable}
         <p style="margin-top: 24px; font-size: 12px; color: #666;">Share token: ${payload.token}</p>
       </body>
     </html>
@@ -370,6 +450,23 @@ export default function Profile() {
     } satisfies SharePayload;
   };
 
+  const buildPdfExtras = async (userId: number): Promise<PdfExtras> => {
+    await ensureWellnessFeatureTables(db);
+    const [exportData, wellnessCheckIns, appointments, heartRateReadings] = await Promise.all([
+      getExportData(db, userId),
+      getRecentWellnessCheckIns(db, userId, 30),
+      getDoctorAppointments(db, userId, 50),
+      getRecentHeartRateReadings(db, userId, 30),
+    ]);
+
+    return {
+      cycles: exportData.cycles,
+      wellnessCheckIns,
+      appointments,
+      heartRateReadings,
+    };
+  };
+
   // PDF export: renders the share payload as HTML and opens the system share sheet.
   const handleExportPdf = async () => {
     setIsExporting(true);
@@ -381,10 +478,11 @@ export default function Profile() {
       }
 
       setSharePayload(payload);
+      const extras = await buildPdfExtras(profile!.user_id);
       const Print = await import("expo-print");
       const Sharing = await import("expo-sharing");
       const file = await Print.printToFileAsync({
-        html: buildPdfHtml(payload),
+        html: buildPdfHtml(payload, extras),
       });
       const canShare = await Sharing.isAvailableAsync();
 
